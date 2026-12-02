@@ -87,6 +87,73 @@ a JSON-RPC `RATE_LIMITED` error. Limits live in `lib/agent/limits.ts` with Cloud
 | `429 RATE_LIMITED` | over the budget | back off a minute |
 | Upload stored at full size (`optimised:false`) | Images binding missing or the encode failed | response carries `optimiseReason` |
 
+## OAuth clients
+
+A merchant can approve an MCP client once instead of pasting a token. The flow:
+
+1. The client reads `/.well-known/oauth-protected-resource`, finds the Supabase issuer, registers
+   itself (DCR) and sends the browser to `/oauth/authorize`.
+2. Supabase redirects to `https://app.smplly.shop/oauth/consent?authorization_id=…`.
+3. The consent page asks which **shop** and which **capabilities**, then `POST /api/agent/oauth/approve`
+   records a grant and only then approves the authorisation.
+4. The token carries `tenant_id` + `agent_scopes`, injected by the access-token hook.
+
+**Two things must stay enabled** for that to work:
+
+- Authentication → OAuth Server: "Enable the Supabase OAuth Server" **and** "Allow Dynamic OAuth Apps",
+  with Authorization Path `/oauth/consent`.
+- Authentication → Hooks → *Customize Access Token (JWT) Claims* → Postgres function →
+  `public.custom_access_token_hook`. Without it a token is issued with **no** `tenant_id` claim and
+  `/mcp` refuses it with "not an agent token" — the client looks connected and does nothing.
+
+`AGENT_CLAIMS_SECRET` is a worker secret kept for the HTTP-hook variant
+(`POST /api/auth/agent-claims`, same logic); the Postgres hook does not need it.
+
+### A merchant with no shop yet
+
+A new signup has nothing to hand over, so the consent screen offers **"+ Create a new shop with this
+agent"** instead of a shop list. Approving writes a **pending** grant: `tenant_id` and `token_id` are
+NULL (a token must name a shop, so it is minted at the moment one exists), and the token carries
+`shop_pending: true` with the scopes, including `shop:create`.
+
+The client then calls `create_shop`. It runs `create_tenant` as the granting user, binds the grant to
+the new shop, mints the token row and records `agent_shop_created`. The token it already holds still
+says `shop_pending`, so the client must refresh; the refreshed token names the shop and everything else
+works.
+
+- The name and address typed on the consent screen are stored as `agent_oauth_grants.pending_shop` and
+  used as the defaults, so an agent does not have to invent them.
+- `shop:create` is stripped from the shop-scoped token and from the claim once the grant is bound: it
+  names an event, not a standing right.
+- Re-consenting a bound connection into the pending state revokes the token it held — switching intent
+  cannot leave the old access alive.
+- `protect_last_owner()` blocks deleting a tenant through its owner membership; closing a test shop is
+  `update tenants set status = 'closed'`, not a delete.
+
+### Grants
+
+```sql
+select g.user_id, g.client_id, g.client_name, t.slug, g.scopes, g.created_at, g.revoked_at
+from public.agent_oauth_grants g join public.tenants t on t.id = g.tenant_id
+order by g.created_at desc;
+```
+
+- **One grant per (user, client).** Re-consenting to a different shop replaces it, and the token from
+  before then fails with "names a different shop than the current approval" — deliberate, because
+  acting on the wrong shop silently is worse than asking the client to reconnect.
+- **Revoke** with `update public.agent_oauth_grants set revoked_at = now() where id = …`, or revoke the
+  token row (`agent_tokens.revoked_at`). Either stops the next request; both are re-checked per call.
+- The grant mints a real `agent_tokens` row whose **plaintext is never kept** — it exists so the
+  existing permission path has something to validate, not to be presented as a bearer.
+- Removing the member from the shop also stops the grant: membership is re-checked every call.
+
+### Why the scopes are ours, not the client's
+
+Supabase rejects `catalog:write` at `/authorize` with `unsupported scope`. OIDC scopes describe user
+identity, not database access. So the merchant's ticks on the consent screen are stored as the grant's
+`scopes` (and the minted token row's `scopes`), and travel in the token as `agent_scopes`. A client
+that asks for `catalog:write` as an OAuth scope is simply wrong and will be refused upstream.
+
 ## Publishing to the MCP Registry
 
 The listing is `shop.smplly/shop`, verified by a **DNS** TXT record at the apex of `smplly.shop`

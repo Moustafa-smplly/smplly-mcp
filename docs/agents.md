@@ -27,30 +27,66 @@ Three documents, all public, all cacheable, none of them touching the database:
 | `https://app.smplly.shop/.well-known/oauth-protected-resource` | RFC 9728 | Resource, bearer method and scopes; also served at `…/oauth-protected-resource/mcp` |
 
 A `401` from `/mcp` carries `WWW-Authenticate: Bearer realm="smplly", resource_metadata="…"` so a
-client that guesses the URL can still discover the scheme. `authorization_servers` is **empty on
-purpose**: automatic OAuth is not live yet, and advertising an authorisation server that cannot
-complete a flow turns a clear error into a broken redirect.
+client that guesses the URL can still discover the scheme. `authorization_servers` points at the
+Supabase project's OAuth 2.1 server, which advertises authorize, token, JWKS and **dynamic client
+registration** — so a compliant client can register itself and connect without a human pasting a
+token.
 
 Registry listing: `shop.smplly/shop` on the official MCP Registry
-(`registry.modelcontextprotocol.io`), publishable with `mcp-publisher publish`. The keypair that
-proves namespace control lives outside the repo — see `operations/AGENT_ACCESS.md`.
+(`registry.modelcontextprotocol.io`), published with `mcp-publisher publish`. The keypair that proves
+namespace control is held privately by smplly, never in this repository.
 
 ## Authentication
 
-Every request carries a shop token as a bearer:
+Two ways in, one authority behind them.
+
+**OAuth 2.1 (preferred for clients).** Discover the authorisation server from the resource metadata,
+register dynamically, then run an authorisation-code + PKCE flow. The merchant is redirected to
+`https://app.smplly.shop/oauth/consent`, picks a shop and ticks the capabilities to grant, and the
+token comes back with:
+
+```json
+{ "sub": "…", "client_id": "…", "tenant_id": "the approved shop", "agent_scopes": ["catalog:write"], "agent": true }
+```
+
+`tenant_id` and `agent_scopes` are injected by an access-token hook from the approved grant, because
+Supabase's OAuth server only accepts OIDC scopes and cannot carry our commerce scopes. Read them;
+do not assume a scope name travelled.
+
+**Installing is a conversation, not a config file.** `initialize` returns the whole flow in
+`instructions`, and `https://smplly.shop/llms.txt` repeats it for humans: OAuth first (PKCE, merchant
+approves on `/oauth/consent`), shop token second (More → Agent access). A 401 body names both routes;
+`WWW-Authenticate` carries `resource_metadata` so a compliant client can discover the authorization
+server without being told.
+
+**No shop yet?** Ask for the `shop:create` scope. The consent screen shows a shop-name and address
+field, and the grant starts *pending*: the token carries `shop_pending: true` and no `tenant_id`. Every
+tool except `create_shop` refuses with "No shop yet for this connection". Call `create_shop` — with no
+arguments it uses the name and address the merchant typed — then refresh the token; the new one names
+the shop and the rest of the surface opens up.
+
+**Bearer shop token (scripts, CI, the CLI).** The owner mints one in **More → Agent access**:
 
 ```
 Authorization: Bearer smplly_agent_…
+```
+
+Both are re-checked on every call — revocation, membership and the tenant's entitlement — so a
+revoked grant or token stops the next request, not the next expiry.
+
+Every request carries a bearer credential — either credential from above:
+
+```
+Authorization: Bearer <access_token | smplly_agent_…>
 Content-Type: application/json
 ```
 
-A token is minted by the shop owner in **More → Agent access**, carries a `scopes` list, an expiry,
-and can be revoked at any moment. It identifies the shop; it does not grant data access by itself.
-Every write still passes the merchant app's own permission, entitlement and input-limit checks, so a
-token can only ever be narrower than the human who minted it.
+Whichever is used, it identifies the shop; it does not grant data access by itself. Every write still
+passes the merchant app's own permission, entitlement and input-limit checks, so a credential can only
+ever be narrower than the human who approved it.
 
-A session cookie is deliberately **not** accepted. Only a bearer token works, so a stray browser
-request cannot drive a shop.
+A session cookie is deliberately **not** accepted. Only a bearer works, so a stray browser request
+cannot drive a shop.
 
 ## Scopes
 

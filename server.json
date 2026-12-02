@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "shop.smplly/shop",
   "title": "smplly shop",
-  "description": "Manage an Egyptian social-commerce shop: products, images, orders, storefront settings.",
-  "version": "1.0.1",
+  "description": "Manage an Egyptian social-commerce shop: products, images, orders and storefront settings. Connect with OAuth (the merchant approves a shop and capabilities on smplly's consent screen, and an agent can create a brand-new merchant's first shop) or with a shop token minted in More → Agent access. Every write is a dry run until apply:true.",
+  "version": "1.0.2",
   "websiteUrl": "https://smplly.shop",
   "remotes": [
     {
