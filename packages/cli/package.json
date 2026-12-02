@@ -1,0 +1,26 @@
+{
+  "name": "@smplly/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Command line for a smplly shop: the same seven-and-a-bit tools the agent endpoint exposes, from a terminal.",
+  "type": "module",
+  "bin": {
+    "smplly": "./bin/smplly.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test src/*.test.js src/commands/*.test.js",
+    "lint": "biome check ."
+  },
+  "keywords": [
+    "smplly",
+    "cli",
+    "mcp"
+  ]
+}
