@@ -19,9 +19,11 @@ can let an agent build the first one. Both paths end at the same endpoint with t
    `https://nxijuvejwedsyxqyiwnw.supabase.co/auth/v1/oauth/authorize` with `response_type=code`,
    `code_challenge_method=S256` and `scope=openid profile email`.
 
-   > Do **not** request commerce scopes (`catalog:write`, `orders:read`, …) in that request — the
-   > authorization server rejects custom scopes. The merchant chooses capabilities on smplly's
-   > consent screen instead, and those land in the `agent_scopes` claim.
+   > Do **not** request commerce scopes (`catalog:write`, `orders:read`, …): the authorization server
+   > answers `error=invalid_request "unsupported scope"` and the flow dies before the merchant sees
+   > anything. Only `openid`, `profile`, `email` and `offline_access` are requestable — which is
+   > exactly what `/.well-known/oauth-protected-resource` advertises. The merchant chooses
+   > capabilities on smplly's consent screen instead, and those land in the `agent_scopes` claim.
 
 3. **The merchant approves.** They sign in at `https://app.smplly.shop` and land on
    `/oauth/consent`: pick a shop, tick what the agent may do, press **Allow**. Nothing is granted

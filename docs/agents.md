@@ -24,7 +24,7 @@ Three documents, all public, all cacheable, none of them touching the database:
 | :--- | :--- | :--- |
 | `https://app.smplly.shop/mcp/server-card` | MCP Server Cards (SEP-2127) | Endpoint, transport, protocol version, and the `Authorization` header to prompt for |
 | `https://app.smplly.shop/.well-known/ai-catalog.json` | SEP-2127 AI Catalog | The domain → server entry, so a crawler that knows only `smplly.shop` finds the card |
-| `https://app.smplly.shop/.well-known/oauth-protected-resource` | RFC 9728 | Resource, bearer method and scopes; also served at `…/oauth-protected-resource/mcp` |
+| `https://app.smplly.shop/.well-known/oauth-protected-resource` | RFC 9728 | Resource, authorization server and the OIDC scopes it accepts; served at `…/oauth-protected-resource/mcp` and at `/mcp/.well-known/oauth-protected-resource` too |
 
 A `401` from `/mcp` carries `WWW-Authenticate: Bearer realm="smplly", resource_metadata="…"` so a
 client that guesses the URL can still discover the scheme. `authorization_servers` points at the
@@ -59,11 +59,20 @@ approves on `/oauth/consent`), shop token second (More → Agent access). A 401 
 `WWW-Authenticate` carries `resource_metadata` so a compliant client can discover the authorization
 server without being told.
 
-**No shop yet?** Ask for the `shop:create` scope. The consent screen shows a shop-name and address
-field, and the grant starts *pending*: the token carries `shop_pending: true` and no `tenant_id`. Every
-tool except `create_shop` refuses with "No shop yet for this connection". Call `create_shop` — with no
-arguments it uses the name and address the merchant typed — then refresh the token; the new one names
-the shop and the rest of the surface opens up.
+**No shop yet?** The consent screen offers *"+ Create a new shop with this agent"* and asks for a name
+and address — the merchant types them, not you, and no extra scope is requested for it. The grant
+starts *pending*: the token carries `shop_pending: true` and no `tenant_id`, and every tool except
+`create_shop` refuses with "No shop yet for this connection". Call `create_shop` (arguments optional —
+the merchant's typed values are the defaults), then refresh the token; the new one names the shop and
+the rest of the surface opens up.
+
+**Request OIDC scopes only — `openid profile email` (plus `offline_access` if you need a refresh
+token).** Supabase, the authorization server, rejects anything else with
+`error=invalid_request "unsupported scope"`, and a compliant client is required to request whatever
+the protected-resource metadata advertises. That metadata therefore lists *only* those OIDC values;
+`catalog:write`, `orders:read` and friends are capabilities the merchant ticks on the consent screen,
+and they reach you as the `agent_scopes` claim. Requesting a commerce scope is how a client
+convinces itself that OAuth is broken and a human must paste a token instead.
 
 **Bearer shop token (scripts, CI, the CLI).** The owner mints one in **More → Agent access**:
 
@@ -74,19 +83,10 @@ Authorization: Bearer smplly_agent_…
 Both are re-checked on every call — revocation, membership and the tenant's entitlement — so a
 revoked grant or token stops the next request, not the next expiry.
 
-Every request carries a bearer credential — either credential from above:
-
-```
-Authorization: Bearer <access_token | smplly_agent_…>
-Content-Type: application/json
-```
-
-Whichever is used, it identifies the shop; it does not grant data access by itself. Every write still
+Whichever credential you carry, it identifies the shop and grants nothing by itself: every write still
 passes the merchant app's own permission, entitlement and input-limit checks, so a credential can only
-ever be narrower than the human who approved it.
-
-A session cookie is deliberately **not** accepted. Only a bearer works, so a stray browser request
-cannot drive a shop.
+ever be narrower than the human who approved it. A session cookie is deliberately **not** accepted —
+only a bearer works, so a stray browser request cannot drive a shop.
 
 ## Scopes
 
